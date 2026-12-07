@@ -1,0 +1,81 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 7c6558c69..77e9b4a18 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -820,8 +820,7 @@ def request_params_to_args(
+             )
+             if convert_underscores:
+                 alias = get_validation_alias(field)
+-                if alias == field.name:
+-                    alias = alias.replace("_", "-")
++                alias = alias.replace("_", "-")
+         value = _get_multidict_value(field, received_params, alias=alias)
+         if value is not None:
+             params_to_process[get_validation_alias(field)] = value
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 000000000..041918551
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,61 @@
++
++from fastapi import FastAPI, Header, Request
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/headers")
++async def read_headers(x_token: str = Header(None)):
++    return {"x_token": x_token}
++
++@app.get("/headers_alias")
++async def read_headers_alias(x_token: str = Header(None, alias="x_token")):
++    return {"x_token": x_token}
++
++@app.get("/headers_no_convert")
++async def read_headers_no_convert(x_token: str = Header(None, convert_underscores=False)):
++    return {"x_token": x_token}
++
++client = TestClient(app)
++
++def test_default_convert():
++    # Should work with hyphen
++    response = client.get("/headers", headers={"x-token": "foo"})
++    assert response.json() == {"x_token": "foo"}
++    
++    # Should NOT work with underscore (this is what we want to ensure)
++    response = client.get("/headers", headers={"x_token": "foo"})
++    assert response.json() == {"x_token": None}
++
++def test_alias_convert():
++    # Should work with hyphen
++    response = client.get("/headers_alias", headers={"x-token": "foo"})
++    assert response.json() == {"x_token": "foo"}
++    
++    # Should NOT work with underscore (currently it might work if alias is set to "x_token")
++    response = client.get("/headers_alias", headers={"x_token": "foo"})
++    assert response.json() == {"x_token": None}
++
++def test_no_convert():
++    # Should work with underscore
++    response = client.get("/headers_no_convert", headers={"x_token": "foo"})
++    assert response.json() == {"x_token": "foo"}
++
++if __name__ == "__main__":
++    try:
++        test_default_convert()
++        print("test_default_convert passed")
++    except AssertionError as e:
++        print(f"test_default_convert failed: {e}")
++
++    try:
++        test_alias_convert()
++        print("test_alias_convert passed")
++    except AssertionError as e:
++        print(f"test_alias_convert failed: {e}")
++
++    try:
++        test_no_convert()
++        print("test_no_convert passed")
++    except AssertionError as e:
++        print(f"test_no_convert failed: {e}")

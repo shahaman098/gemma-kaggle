@@ -1,0 +1,73 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 1e92c1ba..02576b32 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -275,7 +275,7 @@ def get_dependant(
+                     f'The dependency "{dependant.call.__name__}" has a scope of '
+                     '"request", it cannot depend on dependencies with scope "function".'
+                 )
+-            use_security_scopes = security_scopes or []
++            use_security_scopes = list(security_scopes) if security_scopes else []
+             if isinstance(param_details.depends, params.Security):
+                 if param_details.depends.scopes:
+                     use_security_scopes.extend(param_details.depends.scopes)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..195fd94e
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,54 @@
++
++from fastapi import FastAPI, Depends, Security
++from fastapi.security import OAuth2PasswordBearer, SecurityScopes
++from fastapi.dependencies.utils import get_dependant
++from fastapi.dependencies.models import Dependant
++
++oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
++
++def dep1(token: str = Security(oauth2_scheme, scopes=["scope1"])):
++    return token
++
++def dep2(token: str = Security(oauth2_scheme, scopes=["scope2"])):
++    return token
++
++def dep3(token: str = Security(oauth2_scheme, scopes=["scope3"]), s1=Depends(dep1), s2=Depends(dep2)):
++    return s1, s2
++
++def test_security_scopes_propagation():
++    # We want to see if dep1 and dep2 get the correct scopes when dep3 also has scopes.
++    # dep1 should have ['scope3', 'scope1']
++    # dep2 should have ['scope3', 'scope2']
++    
++    # We need to simulate how FastAPI creates dependants.
++    # For dep3, it's called with security_scopes=['scope3']
++    dependant3 = get_dependant(
++        path="/",
++        call=dep3,
++        security_scopes=["scope3"]
++    )
++    
++    # dependant3.dependencies should contain dependants for dep1 and dep2.
++    # Let's find them.
++    dep1_dependant = None
++    dep2_dependant = None
++    for d in dependant3.dependencies:
++        if d.call == dep1:
++            dep1_dependant = d
++        elif d.call == dep2:
++            dep2_dependant = d
++            
++    print(f"Dep1 scopes: {dep1_dependant.security_scopes}")
++    print(f"Dep2 scopes: {dep2_dependant.security_scopes}")
++    
++    assert dep1_dependant.security_scopes == ["scope3", "scope1"]
++    assert dep2_dependant.security_scopes == ["scope3", "scope2"]
++
++if __name__ == "__main__":
++    try:
++        test_security_scopes_propagation()
++        print("Test passed!")
++    except AssertionError as e:
++        print(f"Test failed: {e}")
++    except Exception as e:
++        print(f"An error occurred: {e}")

@@ -1,0 +1,67 @@
+diff --git a/debug_seq.py b/debug_seq.py
+new file mode 100644
+index 00000000..97557b91
+--- /dev/null
++++ b/debug_seq.py
+@@ -0,0 +1,15 @@
++
++from typing import Annotated, List
++from pydantic import Json
++from fastapi._compat import ModelField
++from fastapi._compat.v2 import is_sequence_field
++from pydantic import create_model
++
++# Create a Pydantic model to get a ModelField
++class MyModel(BaseModel):
++    tags: Json[List[str]]
++
++# In Pydantic v2, ModelField is not used the same way.
++# Let's see how FastAPI gets ModelField.
++
++# Actually, let's just use the reproduction script and add prints to fastapi/dependencies/utils.py
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index e5ac51d5..39831a17 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -730,6 +730,7 @@ def _get_multidict_value(
+     field: ModelField, values: Mapping[str, Any], alias: Union[str, None] = None
+ ) -> Any:
+     alias = alias or get_validation_alias(field)
++    print(f"DEBUG: field_info={field.field_info}, alias={alias}, is_sequence={is_sequence_field(field)}")
+     if is_sequence_field(field) and isinstance(values, (ImmutableMultiDict, Headers)):
+         value = values.getlist(alias)
+     else:
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..da618119
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,28 @@
++
++from typing import Annotated, List
++from pydantic import BaseModel, Json
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.post("/upload")
++def upload(
++    tags: Annotated[Json[List[str]], Form()]
++):
++    return {"tags": tags}
++
++client = TestClient(app)
++
++def test_json_form():
++    # Client sends JSON string in form field
++    response = client.post("/upload", data={"tags": '["abc", "def"]'})
++    print(f"Response: {response.json()}")
++    print(f"Status Code: {response.status_code}")
++
++if __name__ == "__main__":
++    try:
++        test_json_form()
++    except Exception as e:
++        import traceback
++        traceback.print_exc()

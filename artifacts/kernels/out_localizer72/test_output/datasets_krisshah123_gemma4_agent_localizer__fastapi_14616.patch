@@ -1,0 +1,129 @@
+diff --git a/fastapi/_compat/v2.py b/fastapi/_compat/v2.py
+index dae78a32..e72c1b6a 100644
+--- a/fastapi/_compat/v2.py
++++ b/fastapi/_compat/v2.py
+@@ -15,7 +15,7 @@ from typing import (
+ from fastapi._compat import shared
+ from fastapi.openapi.constants import REF_TEMPLATE
+ from fastapi.types import IncEx, ModelNameMap, UnionType
+-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model
++from pydantic import BaseModel, ConfigDict, Field, Json, TypeAdapter, create_model
+ from pydantic import PydanticSchemaGenerationError as PydanticSchemaGenerationError
+ from pydantic import PydanticUndefinedAnnotation as PydanticUndefinedAnnotation
+ from pydantic import ValidationError as ValidationError
+@@ -404,6 +404,8 @@ def is_scalar_field(field: ModelField) -> bool:
+ 
+ 
+ def is_sequence_field(field: ModelField) -> bool:
++    if field.field_info.metadata and any(m is Json for m in field.field_info.metadata):
++        return False
+     return shared.field_annotation_is_sequence(field.field_info.annotation)
+ 
+ 
+diff --git a/inspect_field.py b/inspect_field.py
+new file mode 100644
+index 00000000..f480e14d
+--- /dev/null
++++ b/inspect_field.py
+@@ -0,0 +1,28 @@
++from fastapi import params
++from fastapi._compat import create_model_field
++from pydantic import Json
++from typing import Annotated
++
++# Simulate how FastAPI creates a ModelField for Annotated[Json[list[str]], Form()]
++field_info = params.Form()
++# In FastAPI, the annotation is stored in field_info.annotation
++field_info.annotation = Json[list[str]]
++
++# We need to create a ModelField to see how it's handled
++# create_model_field is a helper in fastapi._compat
++from fastapi._compat import ModelField
++
++# Actually, let's just see what Pydantic v2 does.
++from pydantic import create_model
++
++class MyModel(create_model("MyModel", tags=(Annotated[Json[list[str]], params.Form()], ...))):
++    pass
++
++field = MyModel.model_fields['tags']
++print(f"Field info: {field}")
++print(f"Annotation: {field.annotation}")
++print(f"Metadata: {field.metadata}")
++
++# Let's see if it's a sequence field according to fastapi._compat
++from fastapi._compat import is_sequence_field
++print(f"is_sequence_field: {is_sequence_field(create_model_field(name='tags', type_=Json[list[str]], required=True, alias='tags', field_info=field_info))}")
+diff --git a/inspect_json_field.py b/inspect_json_field.py
+new file mode 100644
+index 00000000..ba391cae
+--- /dev/null
++++ b/inspect_json_field.py
+@@ -0,0 +1,13 @@
++from pydantic import create_model, Json
++from typing import Annotated
++from fastapi import params
++
++# Create a model with a Json[list[str]] field
++MyModel = create_model(
++    "MyModel", 
++    tags=(Annotated[Json[list[str]], params.Form()], ...)
++)
++
++field = MyModel.model_fields['tags']
++print(f"Field: {field}")
++print(f"Metadata: {field.metadata}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..84fbde2c
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,40 @@
++from fastapi import FastAPI, Form, UploadFile
++from fastapi.testclient import TestClient
++from pydantic import Json
++from typing import Annotated
++
++app = FastAPI()
++
++@app.post("/upload")
++def upload(
++    file: UploadFile,
++    tags: Annotated[Json[list[str]], Form()]
++):
++    return {"file": file.filename, "tags": tags}
++
++client = TestClient(app)
++
++def test_json_list_form():
++    # Client sends JSON string in form field
++    # Using a real file for UploadFile
++    with open("test_file.txt", "w") as f:
++        f.write("hello")
++    
++    # We need to send as multipart/form-data
++    # tags should be a JSON string
++    files = {"file": ("test_file.txt", open("test_file.txt", "rb"), "text/plain")}
++    data = {"tags": '["abc", "def"]'}
++    
++    response = client.post("/upload", data=data, files=files)
++    print(f"Response: {response.json()}")
++    assert response.status_code == 200
++    assert response.json() == {"file": "test_file.txt", "tags": ["abc", "def"]}
++
++if __name__ == "__main__":
++    try:
++        test_json_list_form()
++        print("Test passed!")
++    except Exception as e:
++        print(f"Test failed: {e}")
++        import traceback
++        traceback.print_exc()
+diff --git a/test_file.txt b/test_file.txt
+new file mode 100644
+index 00000000..b6fc4c62
+--- /dev/null
++++ b/test_file.txt
+@@ -0,0 +1 @@
++hello
+\ No newline at end of file

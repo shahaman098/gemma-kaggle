@@ -1,0 +1,95 @@
+diff --git a/rich/cells.py b/rich/cells.py
+index a8546227..3dd18794 100644
+--- a/rich/cells.py
++++ b/rich/cells.py
+@@ -1,7 +1,9 @@
+ from __future__ import annotations
+ 
+ from functools import lru_cache
+-from typing import Callable
++from typing import Callable, Iterable
++
++import unicodedata
+ 
+ from ._cell_widths import CELL_WIDTHS
+ 
+@@ -30,6 +32,32 @@ _SINGLE_CELLS = frozenset(
+ _is_single_cell_widths: Callable[[str], bool] = _SINGLE_CELLS.issuperset
+ 
+ 
++def split_graphemes(text: str) -> Iterable[str]:
++    """Split a string into a sequence of grapheme clusters."""
++    if not text:
++        return
++
++    chars = list(text)
++    i = 0
++    while i < len(chars):
++        start = i
++        i += 1
++        while i < len(chars):
++            char = chars[i]
++            if unicodedata.combining(char) or char == "\u200D":
++                i += 1
++                if char == "\u200D" and i < len(chars):
++                    i += 1
++                    while i < len(chars) and unicodedata.combining(chars[i]):
++                        i += 1
++            elif "\U0001F1E6" <= char <= "\U0001F1FF" and "\U0001F1E6" <= chars[start] <= "\U0001F1FF":
++                i += 1
++                break
++            else:
++                break
++        yield "".join(chars[start:i])
++
++
+ @lru_cache(4096)
+ def cached_cell_len(text: str) -> int:
+     """Get the number of cells required to display text.
+@@ -110,16 +138,18 @@ def set_cell_size(text: str, total: int) -> str:
+     if cell_size < total:
+         return text + " " * (total - cell_size)
+ 
++    # Use graphemes for binary search to avoid splitting them
++    graphemes = list(split_graphemes(text))
+     start = 0
+-    end = len(text)
++    end = len(graphemes)
+ 
+     # Binary search until we find the right size
+     while True:
+         pos = (start + end) // 2
+-        before = text[: pos + 1]
++        before = "".join(graphemes[: pos + 1])
+         before_len = cell_len(before)
+-        if before_len == total + 1 and cell_len(before[-1]) == 2:
+-            return before[:-1] + " "
++        if before_len == total + 1 and cell_len(graphemes[pos]) == 2:
++            return "".join(graphemes[:pos]) + " "
+         if before_len == total:
+             return before
+         if before_len > total:
+@@ -147,19 +177,18 @@ def chop_cells(
+ 
+     append_new_line = lines.append
+     append_to_last_line = lines[-1].append
+-
+     total_width = 0
+ 
+-    for character in text:
+-        cell_width = _get_character_cell_size(character)
++    for grapheme in split_graphemes(text):
++        cell_width = cell_len(grapheme)
+         char_doesnt_fit = total_width + cell_width > width
+ 
+         if char_doesnt_fit:
+-            append_new_line([character])
++            append_new_line([grapheme])
+             append_to_last_line = lines[-1].append
+             total_width = cell_width
+         else:
+-            append_to_last_line(character)
++            append_to_last_line(grapheme)
+             total_width += cell_width
+ 
+     return ["".join(line) for line in lines]

@@ -1,0 +1,91 @@
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..d1cdbeb6
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,17 @@
++from rich.console import Console, ConsoleOptions
++from rich.padding import Padding
++from rich.measure import Measurement
++
++# Mock ConsoleOptions to have max_width=None
++class MockOptions:
++    def __init__(self):
++        self.max_width = None
++        self.max_height = None
++
++padding = Padding("Hello", (1, 1, 1, 1))
++try:
++    print(padding.__rich_measure__(None, MockOptions()))
++except Exception as e:
++    print(f"Caught exception: {e}")
++    import traceback
++    traceback.print_exc()
+diff --git a/repro_align.py b/repro_align.py
+new file mode 100644
+index 00000000..4fb2c275
+--- /dev/null
++++ b/repro_align.py
+@@ -0,0 +1,29 @@
++from rich.console import Console, ConsoleOptions
++from rich.align import Align
++from rich.measure import Measurement
++
++class MockOptions:
++    def __init__(self):
++        self.max_width = None
++        self.max_height = None
++
++align = Align("Hello")
++try:
++    # We need a real console for console.measure and console.render
++    console = Console()
++    # We can't easily pass MockOptions to console.render because it expects ConsoleOptions
++    # Let's try to use a real ConsoleOptions but with max_width=None if possible.
++    # But ConsoleOptions is a dataclass and we can try to modify it.
++    
++    options = console.options
++    original_max_width = options.max_width
++    options.max_width = None
++    try:
++        for segment in align.__rich_console__(console, options):
++            print(segment)
++    finally:
++        options.max_width = original_max_width
++except Exception as e:
++    print(f"Caught exception: {e}")
++    import traceback
++    traceback.print_exc()
+diff --git a/rich/padding.py b/rich/padding.py
+index d1aa01be..c7257de7 100644
+--- a/rich/padding.py
++++ b/rich/padding.py
+@@ -80,15 +80,12 @@ class Padding(JupyterMixin):
+         self, console: "Console", options: "ConsoleOptions"
+     ) -> "RenderResult":
+         style = console.get_style(self.style)
+-        if self.expand:
++        if self.expand and options.max_width is not None:
+             width = options.max_width
+         else:
+-            width = min(
+-                Measurement.get(console, options, self.renderable).maximum
+-                + self.left
+-                + self.right,
+-                options.max_width,
+-            )
++            width = Measurement.get(console, options, self.renderable).maximum + self.left + self.right
++            if options.max_width is not None:
++                width = min(width, options.max_width)
+         render_options = options.update_width(width - self.left - self.right)
+         if render_options.height is not None:
+             render_options = render_options.update_height(
+@@ -127,7 +124,7 @@ class Padding(JupyterMixin):
+     ) -> "Measurement":
+         max_width = options.max_width
+         extra_width = self.left + self.right
+-        if max_width - extra_width < 1:
++        if max_width is not None and max_width - extra_width < 1:
+             return Measurement(max_width, max_width)
+         measure_min, measure_max = Measurement.get(console, options, self.renderable)
+         measurement = Measurement(measure_min + extra_width, measure_max + extra_width)

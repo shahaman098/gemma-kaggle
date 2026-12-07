@@ -1,0 +1,147 @@
+diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
+index 13486dd1..630159c3 100644
+--- a/fastapi/dependencies/models.py
++++ b/fastapi/dependencies/models.py
+@@ -1,7 +1,7 @@
+ import inspect
+ import sys
+ from dataclasses import dataclass, field
+-from functools import cached_property
++from functools import cached_property, partial
+ from typing import Any, Callable, List, Optional, Sequence, Union
+ 
+ from fastapi._compat import ModelField
+@@ -15,6 +15,12 @@ else:  # pragma: no cover
+     from asyncio import iscoroutinefunction
+ 
+ 
++def get_unwrapped_call(call: Any) -> Any:
++    while isinstance(call, partial):
++        call = call.func
++    return inspect.unwrap(call)
++
++
+ @dataclass
+ class SecurityRequirement:
+     security_scheme: SecurityBase
+@@ -79,7 +85,7 @@ class Dependant:
+     def _unwrapped_call(self) -> Any:
+         if self.call is None:
+             return self.call  # pragma: no cover
+-        return inspect.unwrap(self.call)
++        return get_unwrapped_call(self.call)
+ 
+     @cached_property
+     def is_gen_callable(self) -> bool:
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 1a493a9f..175577ae 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -54,7 +54,7 @@ from fastapi.concurrency import (
+     asynccontextmanager,
+     contextmanager_in_threadpool,
+ )
+-from fastapi.dependencies.models import Dependant, SecurityRequirement
++from fastapi.dependencies.models import Dependant, SecurityRequirement, get_unwrapped_call
+ from fastapi.exceptions import DependencyScopeError
+ from fastapi.logger import logger
+ from fastapi.security.base import SecurityBase
+@@ -192,7 +192,7 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
+ 
+ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
+     signature = inspect.signature(call)
+-    unwrapped = inspect.unwrap(call)
++    unwrapped = get_unwrapped_call(call)
+     globalns = getattr(unwrapped, "__globals__", {})
+     typed_params = [
+         inspect.Parameter(
+@@ -218,7 +218,7 @@ def get_typed_annotation(annotation: Any, globalns: Dict[str, Any]) -> Any:
+ 
+ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
+     signature = inspect.signature(call)
+-    unwrapped = inspect.unwrap(call)
++    unwrapped = get_unwrapped_call(call)
+     annotation = signature.return_annotation
+ 
+     if annotation is inspect.Signature.empty:
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..21c9ace3
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,36 @@
++import asyncio
++from functools import partial
++from fastapi.dependencies.models import Dependant
++from fastapi.dependencies.utils import get_dependant
++import inspect
++
++async def async_dep():
++    return "ok"
++
++def sync_dep():
++    return "ok"
++
++class CallableClass:
++    async def __call__(self):
++        return "ok"
++
++def test_partial_async():
++    p = partial(async_dep)
++    d = Dependant(call=p)
++    print(f"Async partial is_coroutine_callable: {d.is_coroutine_callable}")
++
++def test_partial_sync():
++    p = partial(sync_dep)
++    d = Dependant(call=p)
++    print(f"Sync partial is_coroutine_callable: {d.is_coroutine_callable}")
++
++def test_partial_class():
++    c = CallableClass()
++    p = partial(c)
++    d = Dependant(call=p)
++    print(f"Class partial is_coroutine_callable: {d.is_coroutine_callable}")
++
++if __name__ == "__main__":
++    test_partial_async()
++    test_partial_sync()
++    test_partial_class()
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..bf4de1eb
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,33 @@
++import asyncio
++import inspect
++from functools import partial
++from fastapi.dependencies.models import Dependant, get_unwrapped_call
++
++async def async_func(a: int):
++    return a
++
++class CallableClass:
++    def __call__(self, a: int):
++        return a
++
++def test_is_coroutine_callable():
++    # Test async function wrapped in partial
++    partial_async = partial(async_func, a=1)
++    unwrapped_async = get_unwrapped_call(partial_async)
++    print(f"Async func wrapped in partial: is_coroutine_function={inspect.iscoroutinefunction(unwrapped_async)}")
++    assert inspect.iscoroutinefunction(unwrapped_async)
++
++    # Test callable class wrapped in partial
++    callable_instance = CallableClass()
++    partial_callable = partial(callable_instance, a=1)
++    unwrapped_callable = get_unwrapped_call(partial_callable)
++    print(f"Callable class wrapped in partial: unwrapped={unwrapped_callable}")
++    assert unwrapped_callable == callable_instance
++
++if __name__ == "__main__":
++    try:
++        test_is_coroutine_callable()
++        print("All tests passed!")
++    except AssertionError as e:
++        print("Test failed!")
++        raise e

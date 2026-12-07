@@ -1,0 +1,82 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index e5ac51d5..80bfe1a0 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -730,7 +730,13 @@ def _get_multidict_value(
+     field: ModelField, values: Mapping[str, Any], alias: Union[str, None] = None
+ ) -> Any:
+     alias = alias or get_validation_alias(field)
+-    if is_sequence_field(field) and isinstance(values, (ImmutableMultiDict, Headers)):
++    is_json_type = False
++    metadata = getattr(field.field_info, "metadata", None)
++    if metadata:
++        from pydantic import Json as PydanticJson
++        if PydanticJson in metadata:
++            is_json_type = True
++    if is_sequence_field(field) and not is_json_type and isinstance(values, (ImmutableMultiDict, Headers)):
+         value = values.getlist(alias)
+     else:
+         value = values.get(alias, None)
+diff --git a/inspect_json.py b/inspect_json.py
+new file mode 100644
+index 00000000..eba09ec0
+--- /dev/null
++++ b/inspect_json.py
+@@ -0,0 +1,25 @@
++from fastapi import FastAPI, Form
++from pydantic import Json
++from typing import Annotated
++from fastapi.dependencies.utils import ModelField
++from pydantic.fields import FieldInfo
++import pydantic
++
++# We need to simulate how FastAPI creates ModelField
++# In FastAPI, ModelField is a wrapper around pydantic.fields.FieldInfo
++
++# Let's try to see what FieldInfo looks like for Json[list[str]]
++from pydantic import create_model
++
++class MyModel(pydantic.BaseModel):
++    tags: Json[list[str]]
++
++field_info = MyModel.model_fields['tags']
++print(f"FieldInfo: {field_info}")
++print(f"Metadata: {getattr(field_info, 'metadata', 'No metadata attribute')}")
++
++# Let's also check if it's an Annotated type
++from typing import get_origin, get_args
++annotation = Json[list[str]]
++print(f"Origin: {get_origin(annotation)}")
++print(f"Args: {get_args(annotation)}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..3cbb76ab
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,26 @@
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++from pydantic import Json
++from typing import Annotated
++import pytest
++
++app = FastAPI()
++
++@app.post("/upload")
++def upload(
++    tags: Annotated[Json[list[str]], Form()]
++):
++    return {"tags": tags}
++
++client = TestClient(app)
++
++def test_json_list_form():
++    # Client sends JSON string in form field
++    response = client.post("/upload", data={"tags": '["abc", "def"]'})
++    print(f"Response status code: {response.status_code}")
++    print(f"Response body: {response.text}")
++    assert response.status_code == 200
++    assert response.json() == {"tags": ["abc", "def"]}
++
++if __name__ == "__main__":
++    test_json_list_form()

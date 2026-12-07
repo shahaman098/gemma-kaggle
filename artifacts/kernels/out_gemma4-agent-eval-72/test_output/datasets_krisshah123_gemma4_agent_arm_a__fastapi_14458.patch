@@ -1,0 +1,82 @@
+diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
+index af168a17..ad729764 100644
+--- a/fastapi/dependencies/models.py
++++ b/fastapi/dependencies/models.py
+@@ -113,11 +113,9 @@ class Dependant:
+         dunder_call = getattr(_impartial(self.call), "__call__", None)  # noqa: B004
+         if dunder_call is None:
+             return False  # pragma: no cover
+-        if inspect.isgeneratorfunction(
+-            _impartial(dunder_call)
+-        ) or inspect.isgeneratorfunction(_unwrapped_call(dunder_call)):
+-            return True
+-        dunder_unwrapped_call = getattr(_unwrapped_call(self.call), "__call__", None)  # noqa: B004
++        if inspect.isclass(_impartial(self.call)):
++            return False
++        dunder_call = getattr(_impartial(self.call), "__call__", None)  # noqa: B004
+         if dunder_unwrapped_call is None:
+             return False  # pragma: no cover
+         if inspect.isgeneratorfunction(
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..9d5601bc
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,57 @@
++
++import inspect
++from asyncio import iscoroutinefunction
++from functools import cached_property
++from typing import Any, Callable, Optional
++from dataclasses import dataclass, field
++
++def _impartial(func: Callable[..., Any]) -> Callable[..., Any]:
++    while hasattr(func, 'func') and getattr(func, 'func', None) is not None: # Simplified partial
++        func = func.func
++    return func
++
++def _unwrapped_call(call: Optional[Callable[..., Any]]) -> Any:
++    if call is None:
++        return call
++    return inspect.unwrap(_impartial(call))
++
++@dataclass
++class Dependant:
++    call: Optional[Callable[..., Any]] = None
++
++    @cached_property
++    def is_coroutine_callable(self) -> bool:
++        if self.call is None:
++            return False
++        if inspect.isroutine(_impartial(self.call)) and iscoroutinefunction(
++            _impartial(self.call)
++        ):
++            return True
++        if inspect.isroutine(_unwrapped_call(self.call)) and iscoroutinefunction(
++            _unwrapped_call(self.call)
++        ):
++            return True
++        dunder_call = getattr(_impartial(self.call), "__call__", None)
++        if dunder_call is None:
++            return False
++        if iscoroutinefunction(_impartial(dunder_call)) or iscoroutinefunction(
++            _unwrapped_call(dunder_call)
++        ):
++            return True
++        dunder_unwrapped_call = getattr(_unwrapped_call(self.call), "__call__", None)
++        if dunder_unwrapped_call is None:
++            return False
++        if iscoroutinefunction(
++            _impartial(dunder_unwrapped_call)
++        ) or iscoroutinefunction(_unwrapped_call(dunder_unwrapped_call)):
++            return True
++        return False
++
++class MyDep:
++    async def __call__(self):
++        return "hello"
++
++dep = Dependant(call=MyDep)
++print(f"is_coroutine_callable: {dep.is_coroutine_callable}")
++# Expected: False, because MyDep is a class.
++# Actual: True, because MyDep.__call__ is a coroutine function.

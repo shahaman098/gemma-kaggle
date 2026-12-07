@@ -1,0 +1,58 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index d43fa8a5..9f554e7d 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -871,6 +871,7 @@ async def _extract_form_body(
+     received_body: FormData,
+ ) -> Dict[str, Any]:
+     values = {}
++    processed_keys = set()
+ 
+     for field in body_fields:
+         value = _get_multidict_value(field, received_body)
+@@ -902,8 +903,9 @@ async def _extract_form_body(
+             value = serialize_sequence_value(field=field, value=results)
+         if value is not None:
+             values[field.alias] = value
++        processed_keys.add(field.alias)
+     for key, value in received_body.items():
+-        if key not in values:
++        if key not in processed_keys:
+             values[key] = value
+     return values
+ 
+diff --git a/reproduce_bug.py b/reproduce_bug.py
+new file mode 100644
+index 00000000..0a6a7f20
+--- /dev/null
++++ b/reproduce_bug.py
+@@ -0,0 +1,29 @@
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++from typing import Optional
++import pytest
++
++app = FastAPI()
++
++@app.post("/test")
++async def endpoint_test(q: Optional[str] = Form(None)):
++    return {"q": q}
++
++client = TestClient(app)
++
++def test_empty_string_form_value():
++    # If q is sent as empty string, it should be interpreted as None if default is None
++    # But the bug causes it to be passed as "" to the endpoint (or fail validation)
++    response = client.post("/test", data={"q": ""})
++    assert response.status_code == 200
++    assert response.json() == {"q": None}
++
++def test_empty_string_form_value_int():
++    @app.post("/test_int")
++    async def test_int_endpoint(q: Optional[int] = Form(None)):
++        return {"q": q}
++    
++    # This should return {"q": None} but might fail with 422 Unprocessable Entity
++    response = client.post("/test_int", data={"q": ""})
++    assert response.status_code == 200
++    assert response.json() == {"q": None}

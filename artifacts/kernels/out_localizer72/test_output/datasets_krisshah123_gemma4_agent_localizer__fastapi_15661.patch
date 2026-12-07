@@ -1,0 +1,73 @@
+diff --git a/scripts/release.py b/scripts/release.py
+new file mode 100644
+index 000000000..ddedf7c69
+--- /dev/null
++++ b/scripts/release.py
+@@ -0,0 +1,67 @@
++"""Prepare release by bumping version and updating release notes."""
++
++import argparse
++import re
++import sys
++import subprocess
++from pathlib import Path
++
++VERSION_FILE = "fastapi/__init__.py"
++RELEASE_NOTES_FILE = "docs/en/docs/release-notes.md"
++
++def update_version(version: str) -> None:
++    print(f"Updating version to {version} in {VERSION_FILE}...")
++    content = Path(VERSION_FILE).read_text()
++    # This regex matches __version__ = "0.136.3" and replaces it with the new version
++    # It handles both single and double quotes.
++    new_content = re.sub(r'(__version__\s*=\s*["\']).*(["\'])', rf'\g<1>{version}\g<2>', content)
++    Path(VERSION_FILE).write_text(new_content)
++
++def update_release_notes(version: str) -> None:
++    print(f"Updating release notes in {RELEASE_NOTES_FILE}...")
++    content = Path(RELEASE_NOTES_FILE).read_text()
++    
++    # Check if the version header already exists
++    if re.search(rf"^## {re.escape(version)}(\s*\(.*\))?$", content, re.MULTILINE):
++        print(f"Version {version} already exists in release notes. Skipping.")
++        return
++
++    lines = content.splitlines(keepends=True)
++    
++    # Find the first versioned header (e.g., ## 0.136.3)
++    version_header_pattern = re.compile(r"^## \d+\.\d+\.\d+")
++    first_version_index = -1
++    for i, line in enumerate(lines):
++        if version_header_pattern.match(line):
++            first_version_index = i
++            break
++    
++    if first_version_index == -1:
++        print("No versioned header found in release notes. Adding to the end.")
++        # Ensure there is a newline before the header
++        if lines and not lines[-1].endswith('\n'):
++            lines.append('\n')
++        lines.append(f"\n## {version}\n")
++    else:
++        # Insert before the first versioned header
++        lines.insert(first_version_index, f"\n## {version}\n")
++    
++    Path(RELEASE_NOTES_FILE).write_text("".join(lines))
++
++def main() -> None:
++    parser = argparse.ArgumentParser(description="Prepare release")
++    parser.add_argument("version", help="New version (e.g. 0.136.4)")
++    args = parser.parse_args()
++    
++    update_version(args.version)
++    update_release_notes(args.version)
++    
++    print("Running add_latest_release_date.py...")
++    try:
++        subprocess.run([sys.executable, "scripts/add_latest_release_date.py"], check=True)
++    except subprocess.CalledProcessError as e:
++        print(f"Error running add_latest_release_date.py: {e}")
++        sys.exit(1)
++
++if __name__ == "__main__":
++    main()

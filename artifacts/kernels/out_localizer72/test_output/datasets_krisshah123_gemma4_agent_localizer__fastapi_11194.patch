@@ -1,0 +1,95 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index dc663f54..d123c6dd 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -872,20 +872,18 @@ async def _extract_form_body(
+     received_body: FormData,
+ ) -> Dict[str, Any]:
+     values = {}
+-    first_field = body_fields[0]
+-    first_field_info = first_field.field_info
+ 
+     for field in body_fields:
+         value = _get_multidict_value(field, received_body)
+         if (
+-            isinstance(first_field_info, params.File)
++            isinstance(field.field_info, params.File)
+             and is_bytes_field(field)
+             and isinstance(value, UploadFile)
+         ):
+             value = await value.read()
+         elif (
+             is_bytes_sequence_field(field)
+-            and isinstance(first_field_info, params.File)
++            and isinstance(field.field_info, params.File)
+             and value_is_sequence(value)
+         ):
+             # For types
+@@ -908,6 +906,10 @@ async def _extract_form_body(
+         if key not in values:
+             values[key] = value
+     return values
++    for key, value in received_body.items():
++        if key not in values:
++            values[key] = value
++    return values
+ 
+ 
+ async def request_body_to_args(
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..441e6214
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,51 @@
++
++from fastapi import FastAPI, File, Form, UploadFile
++from fastapi.testclient import TestClient
++import pytest
++
++app = FastAPI()
++
++@app.post("/upload")
++async def upload(form_data: str = Form(...), file: bytes = File(...)):
++    return {"form_data": form_data, "file": file}
++
++client = TestClient(app)
++
++def test_form_before_file():
++    # This should work but currently fails with 422
++    response = client.post(
++        "/upload",
++        data={"form_data": "hello"},
++        files={"file": ("test.txt", b"content")}
++    )
++    print(f"Response status: {response.status_code}")
++    print(f"Response body: {response.json()}")
++    assert response.status_code == 200
++
++def test_file_before_form():
++    # This should work and currently works
++    @app.post("/upload_reversed")
++    async def upload_reversed(file: bytes = File(...), form_data: str = Form(...)):
++        return {"form_data": form_data, "file": file}
++    
++    response = client.post(
++        "/upload_reversed",
++        data={"form_data": "hello"},
++        files={"file": ("test.txt", b"content")}
++    )
++    print(f"Response status: {response.status_code}")
++    print(f"Response body: {response.json()}")
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_form_before_file()
++        print("test_form_before_file passed!")
++    except Exception as e:
++        print(f"test_form_before_file failed: {e}")
++    
++    try:
++        test_file_before_form()
++        print("test_file_before_form passed!")
++    except Exception as e:
++        print(f"test_file_before_form failed: {e}")

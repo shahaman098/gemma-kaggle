@@ -1,0 +1,75 @@
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 0b4d2887..91e924e3 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -952,16 +952,6 @@ class APIRouter(routing.Router):
+             ),
+         ] = Default(generate_unique_id),
+     ) -> None:
+-        # Handle on_startup/on_shutdown locally since Starlette removed support
+-        # Ref: https://github.com/Kludex/starlette/pull/3117
+-        # TODO: deprecate this once the lifespan (or alternative) interface is improved
+-        self.on_startup: list[Callable[[], Any]] = (
+-            [] if on_startup is None else list(on_startup)
+-        )
+-        self.on_shutdown: list[Callable[[], Any]] = (
+-            [] if on_shutdown is None else list(on_shutdown)
+-        )
+-
+         # Determine the lifespan context to use
+         if lifespan is None:
+             # Use the default lifespan that runs on_startup/on_shutdown handlers
+@@ -980,6 +970,17 @@ class APIRouter(routing.Router):
+             default=default,
+             lifespan=lifespan_context,
+         )
++
++        # Handle on_startup/on_shutdown locally since Starlette removed support
++        # Ref: https://github.com/Kludex/starlette/pull/3117
++        # TODO: deprecate this once the lifespan (or alternative) interface is improved
++        self.on_startup: list[Callable[[], Any]] = (
++            [] if on_startup is None else list(on_startup)
++        )
++        self.on_shutdown: list[Callable[[], Any]] = (
++            [] if on_shutdown is None else list(on_shutdown)
++        )
++
+         if prefix:
+             assert prefix.startswith("/"), "A path prefix must start with '/'"
+             assert not prefix.endswith("/"), (
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..d84ff479
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,30 @@
++from fastapi import FastAPI
++import asyncio
++
++def s_start():
++    print("SYNC START", flush=True)
++
++async def s_start_async():
++    print("ASYNC START", flush=True)
++
++def s_stop():
++    print("SYNC STOP", flush=True)
++
++async def s_stop_async():
++    print("ASYNC STOP", flush=True)
++
++app = FastAPI(on_startup=[s_start, s_start_async], on_shutdown=[s_stop, s_stop_async])
++
++@app.get("/health")
++async def health():
++    return {"ok": True}
++
++async def test_lifespan():
++    # We need to simulate the lifespan of the app
++    # In a real scenario, this is handled by the ASGI server
++    # We can use the lifespan context manager directly
++    async with app.lifespan(None, None):
++        print("Lifespan active")
++
++if __name__ == "__main__":
++    asyncio.run(test_lifespan())

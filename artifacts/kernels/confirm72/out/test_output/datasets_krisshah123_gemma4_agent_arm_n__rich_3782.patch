@@ -1,0 +1,55 @@
+diff --git a/reproduce_padding.py b/reproduce_padding.py
+new file mode 100644
+index 00000000..25ea3059
+--- /dev/null
++++ b/reproduce_padding.py
+@@ -0,0 +1,12 @@
++from rich.console import Console
++from rich.syntax import Syntax
++from rich.padding import Padding
++
++console = Console(width=40)
++code = "print('hello world')"
++syntax = Syntax(code, "python", padding=1)
++console.print(syntax)
++
++print("\n--- With explicit Padding ---")
++syntax_no_pad = Syntax(code, "python")
++console.print(Padding(syntax_no_pad, 1, style="on blue"))
+diff --git a/rich/syntax.py b/rich/syntax.py
+index cff8fd23..55d0c98b 100644
+--- a/rich/syntax.py
++++ b/rich/syntax.py
+@@ -118,6 +118,14 @@ ANSI_DARK: Dict[TokenType, Style] = {
+ RICH_SYNTAX_THEMES = {"ansi_light": ANSI_LIGHT, "ansi_dark": ANSI_DARK}
+ NUMBERS_COLUMN_DEFAULT_PADDING = 2
+ 
++class SyntaxSegments(Segments):
++    """A Segments object that knows how to measure itself using a Syntax object."""
++    def __init__(self, syntax: "Syntax", segments: Iterable[Segment]) -> None:
++        super().__init__(segments)
++        self.syntax = syntax
++
++    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:
++        return self.syntax.__rich_measure__(console, options)
+ 
+ class SyntaxTheme(ABC):
+     """Base class for a syntax theme."""
+@@ -625,11 +633,14 @@ class Syntax(JupyterMixin):
+     def __rich_console__(
+         self, console: Console, options: ConsoleOptions
+     ) -> RenderResult:
+-        segments = Segments(self._get_syntax(console, options))
+         if self.padding:
+-            yield Padding(segments, style=self._get_base_style(), pad=self.padding)
++            yield Padding(
++                SyntaxSegments(self, self._get_syntax(console, options)),
++                style=self._get_base_style(),
++                pad=self.padding,
++            )
+         else:
+-            yield segments
++            yield from Segments(self._get_syntax(console, options))
+ 
+     def _get_syntax(
+         self,

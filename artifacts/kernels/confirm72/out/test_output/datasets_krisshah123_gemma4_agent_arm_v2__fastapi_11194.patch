@@ -1,0 +1,99 @@
+diff --git a/reproduce_bug.py b/reproduce_bug.py
+new file mode 100644
+index 00000000..e1681f09
+--- /dev/null
++++ b/reproduce_bug.py
+@@ -0,0 +1,46 @@
++
++from fastapi import FastAPI, File, Form, UploadFile
++from fastapi.testclient import TestClient
++import pytest
++
++app = FastAPI()
++
++@app.post("/test-order-1")
++async def test_order_1(file: UploadFile = File(...), form: str = Form(...)):
++    return {"file": file.filename, "form": form}
++
++@app.post("/test-order-2")
++async def test_order_2(form: str = Form(...), file: UploadFile = File(...)):
++    return {"file": file.filename, "form": form}
++
++client = TestClient(app)
++
++def test_order_1():
++    response = client.post(
++        "/test-order-1",
++        data={"form": "hello"},
++        files={"file": ("test.txt", b"content")}
++    )
++    assert response.status_code == 200
++    assert response.json() == {"file": "test.txt", "form": "hello"}
++
++def test_order_2():
++    response = client.post(
++        "/test-order-2",
++        data={"form": "hello"},
++        files={"file": ("test.txt", b"content")}
++    )
++    assert response.status_code == 200
++    assert response.json() == {"file": "test.txt", "form": "hello"}
++
++if __name__ == "__main__":
++    try:
++        test_order_1()
++        print("test_order_1 passed")
++        test_order_2()
++        print("test_order_2 passed")
++    except Exception as e:
++        print(f"Error: {e}")
++        import traceback
++        traceback.print_exc()
++        exit(1)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..98b689f2
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,41 @@
++from fastapi import FastAPI, File, Form, UploadFile
++from fastapi.testclient import TestClient
++from typing import List
++
++app = FastAPI()
++
++@app.post("/test-multiple-files-1")
++async def test_multiple_files_1(files: List[UploadFile] = File(...), form_data: str = Form(...)):
++    return {"files": [f.filename for f in files], "form_data": form_data}
++
++@app.post("/test-multiple-files-2")
++async def test_multiple_files_2(form_data: str = Form(...), files: List[UploadFile] = File(...)):
++    return {"files": [f.filename for f in files], "form_data": form_data}
++
++client = TestClient(app)
++
++def test_reproduce():
++    # Test order 1: Files then Form
++    response1 = client.post(
++        "/test-multiple-files-1",
++        data={"form_data": "hello"},
++        files=[("files", ("test1.txt", b"content1")), ("files", ("test2.txt", b"content2"))]
++    )
++    print(f"Order 1 response: {response1.status_code}, {response1.json()}")
++    assert response1.status_code == 200
++
++    # Test order 2: Form then Files
++    response2 = client.post(
++        "/test-multiple-files-2",
++        data={"form_data": "hello"},
++        files=[("files", ("test1.txt", b"content1")), ("files", ("test2.txt", b"content2"))]
++    )
++    print(f"Order 2 response: {response2.status_code}, {response2.json()}")
++    assert response2.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_reproduce()
++        print("Tests passed!")
++    except Exception as e:
++        print(f"Tests failed: {e}")

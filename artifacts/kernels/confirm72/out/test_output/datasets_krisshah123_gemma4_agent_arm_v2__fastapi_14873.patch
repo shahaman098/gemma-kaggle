@@ -1,0 +1,112 @@
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 0b4d2887..3337af1c 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -952,16 +952,6 @@ class APIRouter(routing.Router):
+             ),
+         ] = Default(generate_unique_id),
+     ) -> None:
+-        # Handle on_startup/on_shutdown locally since Starlette removed support
+-        # Ref: https://github.com/Kludex/starlette/pull/3117
+-        # TODO: deprecate this once the lifespan (or alternative) interface is improved
+-        self.on_startup: list[Callable[[], Any]] = (
+-            [] if on_startup is None else list(on_startup)
+-        )
+-        self.on_shutdown: list[Callable[[], Any]] = (
+-            [] if on_shutdown is None else list(on_shutdown)
+-        )
+-
+         # Determine the lifespan context to use
+         if lifespan is None:
+             # Use the default lifespan that runs on_startup/on_shutdown handlers
+@@ -980,6 +970,16 @@ class APIRouter(routing.Router):
+             default=default,
+             lifespan=lifespan_context,
+         )
++
++        # Handle on_startup/on_shutdown locally since Starlette removed support
++        # Ref: https://github.com/Kludex/starlette/pull/3117
++        # TODO: deprecate this once the lifespan (or alternative) interface is improved
++        self.on_startup: list[Callable[[], Any]] = (
++            [] if on_startup is None else list(on_startup)
++        )
++        self.on_shutdown: list[Callable[[], Any]] = (
++            [] if on_shutdown is None else list(on_shutdown)
++        )
+         if prefix:
+             assert prefix.startswith("/"), "A path prefix must start with '/'"
+             assert not prefix.endswith("/"), (
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..94cf3593
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,68 @@
++import asyncio
++from fastapi import FastAPI, APIRouter
++from httpx import AsyncClient
++
++# Global flag to track if startup and shutdown were called
++startup_called = False
++shutdown_called = False
++
++def sync_startup():
++    global startup_called
++    print("SYNC START")
++    startup_called = True
++
++def sync_shutdown():
++    global shutdown_called
++    print("SYNC SHUTDOWN")
++    shutdown_called = True
++
++# Create a router with on_startup and on_shutdown
++router = APIRouter(on_startup=[sync_startup], on_shutdown=[sync_shutdown])
++
++app = FastAPI()
++app.include_router(router)
++
++@app.get("/")
++async def root():
++    return {"message": "Hello World"}
++
++async def test_lifespan():
++    global startup_called, shutdown_called
++    startup_called = False
++    shutdown_called = False
++    
++    async with AsyncClient(app=app, base_url="http://test") as ac:
++        # Trigger the lifespan startup
++        # In a real server, this happens when the server starts.
++        # With AsyncClient(app=app), it triggers the lifespan.
++        
++        # We need to manually trigger the lifespan if we are not using a server.
++        # But AsyncClient with app=app should trigger it.
++        # Let's verify.
++        pass
++
++    # The lifespan should have been triggered.
++    # However, AsyncClient doesn't necessarily trigger the full lifespan of the app
++    # in the same way a server does.
++    # Let's use the app's lifespan context directly.
++
++async def test_lifespan_direct():
++    global startup_called, shutdown_called
++    startup_called = False
++    shutdown_called = False
++    
++    async with app.router.lifespan_context(app):
++        # Startup should have been called
++        if not startup_called:
++            print("STARTUP NOT CALLED")
++        else:
++            print("STARTUP CALLED")
++            
++    # Shutdown should have been called
++    if not shutdown_called:
++        print("SHUTDOWN NOT CALLED")
++    else:
++        print("SHUTDOWN CALLED")
++
++if __name__ == "__main__":
++    asyncio.run(test_lifespan_direct())
